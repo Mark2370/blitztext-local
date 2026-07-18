@@ -52,18 +52,21 @@ struct WaveformView: View {
     var audioLevel: Float
     var isRecording: Bool
     var accentColor: Color = .primary
+    var barCount: Int = 40
+    var maxBarHeight: CGFloat = 40
+    var barWidth: CGFloat = 2.5
 
     @StateObject private var state = WaveformState()
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Array(state.levels.enumerated()), id: \.offset) { _, level in
+            ForEach(Array(displayLevels.enumerated()), id: \.offset) { _, level in
                 Capsule()
                     .fill(barColor(for: level))
-                    .frame(width: 2.5, height: max(2, level * 40))
+                    .frame(width: barWidth, height: max(2, level * maxBarHeight))
             }
         }
-        .frame(height: 40)
+        .frame(height: maxBarHeight)
         .onChange(of: audioLevel) { _, newLevel in
             state.currentAudioLevel = newLevel
         }
@@ -92,5 +95,10 @@ struct WaveformView: View {
     private func barColor(for level: CGFloat) -> Color {
         let opacity = 0.25 + Double(level) * 0.75
         return accentColor.opacity(opacity)
+    }
+
+    private var displayLevels: [CGFloat] {
+        guard barCount < state.levels.count else { return state.levels }
+        return Array(state.levels.suffix(barCount))
     }
 }

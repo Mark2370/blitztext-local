@@ -64,7 +64,7 @@ final class MenuBarStatusController {
     private func renderCurrentStatus() {
         guard let button else { return }
         button.image = MenuBarStatusIconRenderer.makeImage(for: currentStatus, frame: animationFrame)
-        button.image?.isTemplate = true
+        button.image?.isTemplate = currentStatus.usesTemplateStatusIcon
         button.toolTip = tooltip(for: currentStatus)
     }
 
@@ -91,6 +91,17 @@ final class MenuBarStatusController {
 
     deinit {
         animationTimer?.invalidate()
+    }
+}
+
+private extension MenuBarStatus {
+    var usesTemplateStatusIcon: Bool {
+        switch self {
+        case .recording:
+            return false
+        default:
+            return true
+        }
     }
 }
 
@@ -122,9 +133,9 @@ private enum MenuBarStatusIconRenderer {
                     phase: .processing
                 )
             case .success:
-                drawBadge(systemName: "checkmark", in: bounds, fillOpacity: 1.0)
+                drawBadge(systemName: "checkmark", in: bounds, fillOpacity: 1.0, color: .black)
             case .error:
-                drawBadge(systemName: "exclamationmark", in: bounds, fillOpacity: 1.0)
+                drawBadge(systemName: "exclamationmark", in: bounds, fillOpacity: 1.0, color: .black)
             default:
                 break
             }
@@ -154,7 +165,7 @@ private enum MenuBarStatusIconRenderer {
             let y = originY + CGFloat(index) * (stripeHeight + stripeSpacing)
             let rect = CGRect(x: x, y: y, width: width, height: stripeHeight)
             let path = NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1)
-            NSColor.black.withAlphaComponent(baseAlpha[index]).setFill()
+            baseColor(for: status).withAlphaComponent(baseAlpha[index]).setFill()
             path.fill()
         }
     }
@@ -211,18 +222,23 @@ private enum MenuBarStatusIconRenderer {
         let haloInset = phase == .recording ? -0.8 : -0.45
         let haloRect = badgeRect.insetBy(dx: haloInset, dy: haloInset)
         let haloPath = NSBezierPath(ovalIn: haloRect)
-        NSColor.black.withAlphaComponent(haloOpacity).setStroke()
+        badgeColor(for: phase).withAlphaComponent(haloOpacity).setStroke()
         haloPath.lineWidth = phase == .recording ? 0.9 : 0.75
         haloPath.stroke()
 
-        drawBadge(systemName: systemName, in: bounds, fillOpacity: badgeOpacity)
+        drawBadge(systemName: systemName, in: bounds, fillOpacity: badgeOpacity, color: badgeColor(for: phase))
 
         if phase == .processing {
             drawProcessingDot(around: badgeRect, frame: frame)
         }
     }
 
-    private static func drawBadge(systemName: String, in bounds: CGRect, fillOpacity: CGFloat) {
+    private static func drawBadge(
+        systemName: String,
+        in bounds: CGRect,
+        fillOpacity: CGFloat,
+        color: NSColor
+    ) {
         let badgeSize: CGFloat = 7.5
         let badgeRect = CGRect(
             x: bounds.maxX - badgeSize - 0.8,
@@ -232,7 +248,7 @@ private enum MenuBarStatusIconRenderer {
         )
 
         let badgePath = NSBezierPath(ovalIn: badgeRect)
-        NSColor.black.withAlphaComponent(fillOpacity).setFill()
+        color.withAlphaComponent(fillOpacity).setFill()
         badgePath.fill()
 
         guard let symbol = NSImage(
@@ -263,8 +279,26 @@ private enum MenuBarStatusIconRenderer {
         let point = orbitPoints[frame % orbitPoints.count]
         let dotRect = CGRect(x: point.x - 0.85, y: point.y - 0.85, width: 1.7, height: 1.7)
         let dotPath = NSBezierPath(ovalIn: dotRect)
-        NSColor.black.withAlphaComponent(0.92).setFill()
+        NSColor.labelColor.withAlphaComponent(0.92).setFill()
         dotPath.fill()
+    }
+
+    private static func baseColor(for status: MenuBarStatus) -> NSColor {
+        switch status {
+        case .recording:
+            return .labelColor
+        default:
+            return .black
+        }
+    }
+
+    private static func badgeColor(for phase: ActivityPhase) -> NSColor {
+        switch phase {
+        case .recording:
+            return .systemRed
+        case .processing:
+            return .labelColor
+        }
     }
 
     private static func baseAlphaValues(for status: MenuBarStatus, frame: Int) -> [CGFloat] {

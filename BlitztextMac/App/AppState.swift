@@ -462,14 +462,13 @@ final class AppState {
 
     // MARK: - Auto-Paste
 
-    /// Copies the text, restores focus when needed, then simulates Cmd+V.
-    /// The text intentionally remains on the clipboard as a fallback if paste is blocked.
+    /// Restores the original target and inserts text. Clipboard + Cmd+V remains
+    /// only as a fallback for apps that do not expose writable text via Accessibility.
     private func pasteAtCursor(_ text: String, target: PasteTarget? = nil) {
-        writeSensitiveTextToPasteboard(text)
-
         if isPopoverShown {
             NotificationCenter.default.post(name: .dismissPopover, object: nil)
         }
+        NotificationCenter.default.post(name: .hideRecordingIndicator, object: nil)
 
         let trusted = AccessibilityPermissionService.isTrusted(promptIfNeeded: true)
         accessibilityPermissionGranted = trusted
@@ -480,6 +479,7 @@ final class AppState {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             self?.attemptPasteTrusted(
+                text: text,
                 target: target,
                 attemptsRemaining: Self.pasteRetryInitialAttempts
             )
@@ -704,6 +704,7 @@ final class AppState {
     }
 
     private func attemptPasteTrusted(
+        text: String,
         target: PasteTarget?,
         attemptsRemaining: Int
     ) {
@@ -711,7 +712,7 @@ final class AppState {
 
         if let target {
             if frontmostPid == target.processIdentifier {
-                performPaste()
+                insertTextAtTargetCursor(text, target: target)
                 return
             }
 
@@ -736,10 +737,25 @@ final class AppState {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.attemptPasteTrusted(
+                text: text,
                 target: target,
                 attemptsRemaining: attemptsRemaining - 1
             )
         }
+    }
+
+    private func insertTextAtTargetCursor(_ text: String, target: PasteTarget) {
+        if let textTarget = target.textTarget,
+           AccessibilityTextInsertion.insert(text, into: textTarget) {
+            return
+        }
+
+        if AccessibilityTextInsertion.insertIntoCurrentFocus(text, expectedProcessIdentifier: target.processIdentifier) {
+            return
+        }
+
+        writeSensitiveTextToPasteboard(text)
+        performPaste()
     }
 
     private func performPaste() {
@@ -761,7 +777,10 @@ final class AppState {
         return PasteTarget(
             bundleIdentifier: app.bundleIdentifier,
             processIdentifier: app.processIdentifier,
-            application: app
+            application: app,
+            textTarget: AccessibilityTextInsertion.captureFocusedTextTarget(
+                expectedProcessIdentifier: app.processIdentifier
+            )
         )
     }
 }
@@ -778,10 +797,165 @@ private struct SettingsContainer: Codable {
 
 extension Notification.Name {
     static let dismissPopover = Notification.Name("dismissPopover")
+    static let hideRecordingIndicator = Notification.Name("hideRecordingIndicator")
 }
 
 private struct PasteTarget {
     let bundleIdentifier: String?
     let processIdentifier: pid_t
     let application: NSRunningApplication
+    let textTarget: AccessibilityTextTarget?
+}
+
+private struct AccessibilityTextTarget {
+    let element: AXUIElement
+    let selectedRange: NSRange?
+}
+
+private enum AccessibilityTextInsertion {
+    static func captureFocusedTextTarget(expectedProcessIdentifier: pid_t) -> AccessibilityTextTarget? {
+        guard let focusedElement = focusedUIElement(),
+              elementProcessIdentifier(focusedElement) == expectedProcessIdentifier,
+              isTextInputElement(focusedElement) else {
+            return nil
+        }
+
+        return AccessibilityTextTarget(
+            element: focusedElement,
+            selectedRange: rangeAttribute(kAXSelectedTextRangeAttribute, in: focusedElement)
+        )
+    }
+
+    static func insert(_ text: String, into target: AccessibilityTextTarget) -> Bool {
+        if let selectedRange = target.selectedRange,
+           replaceValue(text, selectedRange: selectedRange, in: target.element) {
+            return true
+        }
+
+        if setSelectedText(text, in: target.element) {
+            return true
+        }
+
+        return replaceValueAroundSelection(text, in: target.element)
+    }
+
+    static func insertIntoCurrentFocus(_ text: String, expectedProcessIdentifier: pid_t) -> Bool {
+        guard let focusedElement = focusedUIElement(),
+              elementProcessIdentifier(focusedElement) == expectedProcessIdentifier,
+              isTextInputElement(focusedElement) else {
+            return false
+        }
+
+        let target = AccessibilityTextTarget(
+            element: focusedElement,
+            selectedRange: rangeAttribute(kAXSelectedTextRangeAttribute, in: focusedElement)
+        )
+        return insert(text, into: target)
+    }
+
+    private static func focusedUIElement() -> AXUIElement? {
+        let systemWideElement = AXUIElementCreateSystemWide()
+        var focusedElement: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedElement
+        )
+
+        guard result == .success else { return nil }
+        return focusedElement as! AXUIElement
+    }
+
+    private static func setSelectedText(_ text: String, in element: AXUIElement) -> Bool {
+        AXUIElementSetAttributeValue(
+            element,
+            kAXSelectedTextAttribute as CFString,
+            text as CFTypeRef
+        ) == .success
+    }
+
+    private static func replaceValueAroundSelection(_ text: String, in element: AXUIElement) -> Bool {
+        guard let value = stringAttribute(kAXValueAttribute, in: element),
+              let selectedRange = rangeAttribute(kAXSelectedTextRangeAttribute, in: element) else {
+            return false
+        }
+
+        return replaceValue(text, selectedRange: selectedRange, value: value, in: element)
+    }
+
+    private static func replaceValue(_ text: String, selectedRange: NSRange, in element: AXUIElement) -> Bool {
+        guard let value = stringAttribute(kAXValueAttribute, in: element) else {
+            return false
+        }
+
+        return replaceValue(text, selectedRange: selectedRange, value: value, in: element)
+    }
+
+    private static func replaceValue(
+        _ text: String,
+        selectedRange: NSRange,
+        value: String,
+        in element: AXUIElement
+    ) -> Bool {
+        guard let range = Range(selectedRange, in: value) else {
+            return false
+        }
+
+        var updatedValue = value
+        updatedValue.replaceSubrange(range, with: text)
+
+        let valueResult = AXUIElementSetAttributeValue(
+            element,
+            kAXValueAttribute as CFString,
+            updatedValue as CFTypeRef
+        )
+        guard valueResult == .success else { return false }
+
+        let cursorLocation = selectedRange.location + (text as NSString).length
+        var cursorRange = CFRange(location: cursorLocation, length: 0)
+        guard let cursorAXValue = AXValueCreate(.cfRange, &cursorRange) else { return true }
+
+        AXUIElementSetAttributeValue(
+            element,
+            kAXSelectedTextRangeAttribute as CFString,
+            cursorAXValue
+        )
+        return true
+    }
+
+    private static func stringAttribute(_ attribute: String, in element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        guard result == .success else { return nil }
+        return value as? String
+    }
+
+    private static func rangeAttribute(_ attribute: String, in element: AXUIElement) -> NSRange? {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        guard result == .success, let axValue = value else { return nil }
+
+        var range = CFRange()
+        guard AXValueGetValue((axValue as! AXValue), .cfRange, &range) else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
+    private static func elementProcessIdentifier(_ element: AXUIElement) -> pid_t? {
+        var pid: pid_t = 0
+        let result = AXUIElementGetPid(element, &pid)
+        guard result == .success else { return nil }
+        return pid
+    }
+
+    private static func isTextInputElement(_ element: AXUIElement) -> Bool {
+        if rangeAttribute(kAXSelectedTextRangeAttribute, in: element) != nil {
+            return true
+        }
+
+        var names: CFArray?
+        let result = AXUIElementCopyAttributeNames(element, &names)
+        guard result == .success, let attributes = names as? [String] else { return false }
+        return attributes.contains(kAXSelectedTextAttribute)
+            || attributes.contains(kAXValueAttribute)
+    }
 }
