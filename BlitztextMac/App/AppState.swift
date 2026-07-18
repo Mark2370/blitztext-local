@@ -39,6 +39,7 @@ final class AppState {
     var appSettings: AppSettings {
         didSet {
             saveSettings()
+            syncHotkeyCombinations()
             prewarmLocalTranscriptionIfNeeded()
         }
     }
@@ -80,6 +81,7 @@ final class AppState {
         self.dampfAblassenSettings = Self.loadDampfAblassenSettings()
         self.emojiTextSettings = Self.loadEmojiTextSettings()
         refreshAccessibilityPermission()
+        syncHotkeyCombinations()
         autoSelectFastLocalModelIfNeeded()
         prewarmLocalTranscriptionIfNeeded()
     }
@@ -135,6 +137,28 @@ final class AppState {
                     ? "Text remote mit Azure Foundry Claude."
                     : azureFoundryUnavailableText
             }
+        }
+    }
+
+    func hotkeyLabel(for type: WorkflowType) -> String {
+        hotkeyCombination(for: type).displayLabel
+    }
+
+    func hotkeyCombination(for type: WorkflowType) -> HotkeyCombination {
+        appSettings.hotkeys[type] ?? HotkeyCombination.defaultCombination(for: type)
+    }
+
+    func setHotkeyCombination(_ combination: HotkeyCombination, for type: WorkflowType) {
+        appSettings.hotkeys[type] = combination
+    }
+
+    func resetHotkeyCombination(for type: WorkflowType) {
+        appSettings.hotkeys[type] = HotkeyCombination.defaultCombination(for: type)
+    }
+
+    func workflowType(using combination: HotkeyCombination, excluding excludedType: WorkflowType) -> WorkflowType? {
+        WorkflowType.allCases.first { type in
+            type != excludedType && hotkeyCombination(for: type) == combination
         }
     }
 
@@ -616,6 +640,10 @@ final class AppState {
         }
     }
 
+    private func syncHotkeyCombinations() {
+        hotkeyService.combinations = AppSettings.normalizedHotkeys(appSettings.hotkeys)
+    }
+
     private func handleWorkflowOutput(_ text: String) {
         pasteAtCursor(text, target: activePasteTarget)
         if activeLaunchSource == .hotkeyBackground {
@@ -863,7 +891,7 @@ private enum AccessibilityTextInsertion {
         )
 
         guard result == .success else { return nil }
-        return focusedElement as! AXUIElement
+        return (focusedElement as! AXUIElement)
     }
 
     private static func setSelectedText(_ text: String, in element: AXUIElement) -> Bool {

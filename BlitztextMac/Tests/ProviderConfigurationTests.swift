@@ -35,7 +35,7 @@ final class ProviderConfigurationTests: XCTestCase {
             - Korrigiere Rechtschreibung und Grammatik
             - Verbessere die Formulierung und den Lesefluss
             - Behalte die urspruengliche Bedeutung bei
-            - Gib NUR den verbesserten Text zurueck, keine Erklaerungen
+            - Gib NUR den verbesserten Text zurueck, keine Erklaerungen, Kommentare oder andere Ausgaben!
             - Verwende einen neutralen, klaren Ton
             """
         )
@@ -127,6 +127,20 @@ final class ProviderConfigurationTests: XCTestCase {
         XCTAssertEqual(settings.textProvider, .ollama)
         XCTAssertEqual(settings.ollamaBaseURL, AppSettings.defaultOllamaBaseURL)
         XCTAssertEqual(settings.ollamaModel, AppSettings.defaultOllamaModel)
+        XCTAssertEqual(settings.hotkeys[.transcription], HotkeyCombination.defaultCombination(for: .transcription))
+        XCTAssertEqual(settings.hotkeys[.emojiText], HotkeyCombination.defaultCombination(for: .emojiText))
+    }
+
+    func testSettingsDecodeStoredHotkeyAndFillMissingDefaults() throws {
+        let json = #"{"hotkeys":["transcription",{"keyCode":111,"modifiers":{"command":true}}]}"#
+
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+
+        XCTAssertEqual(
+            settings.hotkeys[.transcription],
+            HotkeyCombination(keyCode: 111, modifiers: HotkeyModifiers(command: true))
+        )
+        XCTAssertEqual(settings.hotkeys[.textImprover], HotkeyCombination.defaultCombination(for: .textImprover))
     }
 
     func testSettingsMigrateLegacyAzureFoundryAPIVersion() throws {

@@ -843,19 +843,16 @@ struct CustomizeSettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 SectionLabel(text: "Tastenk\u{00FC}rzel")
 
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     ForEach(WorkflowType.mainMenuCases) { type in
-                        HStack {
-                            Text(type.hotkeyLabel)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 124, alignment: .leading)
-                            Text(appState.displayName(for: type))
-                                .font(.system(size: 11.5, weight: .medium))
-                            Spacer()
-                        }
+                        HotkeySettingsRow(appState: appState, type: type)
                     }
                 }
+
+                Text("Aufnehmen akzeptiert F1 bis F20, optional mit Shift, Ctrl, Option, Cmd oder fn. Reset stellt die bisherigen Standardkürzel wieder her.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 // Mode picker
                 VStack(alignment: .leading, spacing: 8) {
@@ -1090,6 +1087,113 @@ struct CustomizeSettingsView: View {
                 }
             }
         }
+    }
+}
+
+private struct HotkeySettingsRow: View {
+    @Bindable var appState: AppState
+    let type: WorkflowType
+
+    @State private var isRecording = false
+    @State private var captureErrorText: String?
+    @State private var keyMonitor: Any?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                HotkeyBadge(label: appState.hotkeyLabel(for: type), enabled: true)
+                    .frame(width: 128, alignment: .leading)
+
+                Text(appState.displayName(for: type))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Button(isRecording ? "Taste drücken" : "Aufnehmen") {
+                    isRecording ? stopCapture() : startCapture()
+                }
+                .font(.system(size: 10.5, weight: .medium))
+                .buttonStyle(SubtleButtonStyle())
+
+                Button {
+                    appState.resetHotkeyCombination(for: type)
+                    captureErrorText = nil
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help("Standard wiederherstellen")
+            }
+
+            if let captureErrorText {
+                Text(captureErrorText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isRecording ? Color.blue.opacity(0.08) : Color.primary.opacity(0.025))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(isRecording ? Color.blue.opacity(0.18) : Color.primary.opacity(0.05), lineWidth: 0.5)
+        )
+        .onDisappear {
+            stopCapture()
+        }
+    }
+
+    private func startCapture() {
+        captureErrorText = nil
+        isRecording = true
+        appState.hotkeyService.isCapturingShortcut = true
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            handleKeyEvent(event)
+            return nil
+        }
+    }
+
+    private func stopCapture() {
+        isRecording = false
+        appState.hotkeyService.isCapturingShortcut = false
+
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+
+    private func handleKeyEvent(_ event: NSEvent) {
+        if event.keyCode == 53 {
+            captureErrorText = nil
+            stopCapture()
+            return
+        }
+
+        guard let combination = HotkeyCombination.fromKeyEvent(event) else {
+            captureErrorText = "Bitte eine Funktionstaste von F1 bis F20 drücken."
+            return
+        }
+
+        applyCombination(combination)
+    }
+
+    private func applyCombination(_ combination: HotkeyCombination) {
+        if let conflict = appState.workflowType(using: combination, excluding: type) {
+            captureErrorText = "Dieses Kürzel ist bereits für \(appState.displayName(for: conflict)) vergeben."
+            return
+        }
+
+        appState.setHotkeyCombination(combination, for: type)
+        captureErrorText = nil
+        stopCapture()
     }
 }
 

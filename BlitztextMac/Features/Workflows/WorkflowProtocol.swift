@@ -46,13 +46,7 @@ enum WorkflowType: String, CaseIterable, Identifiable, Codable {
     }
 
     var hotkeyLabel: String {
-        switch self {
-        case .transcription: return "fn + Shift"
-        case .localTranscription: return "fn + Shift + Ctrl"
-        case .textImprover: return "fn + Control"
-        case .dampfAblassen: return "fn + Option"
-        case .emojiText: return "fn + Cmd"
-        }
+        HotkeyCombination.defaultCombination(for: self).displayLabel
     }
 
     var accentColor: String {
@@ -139,6 +133,7 @@ struct AppSettings: Codable {
     private static let legacyAzureFoundryAPIVersion = "2024-05-01-preview"
 
     var hotkeyMode: HotkeyMode = .hold
+    var hotkeys: [WorkflowType: HotkeyCombination] = HotkeyCombination.defaults
     var hasSeenOnboarding: Bool = false
     var secureLocalModeEnabled: Bool = true
     var speechProvider: SpeechProviderKind = .localWhisperKit
@@ -155,6 +150,7 @@ struct AppSettings: Codable {
 
     init(
         hotkeyMode: HotkeyMode = .hold,
+        hotkeys: [WorkflowType: HotkeyCombination] = HotkeyCombination.defaults,
         hasSeenOnboarding: Bool = false,
         secureLocalModeEnabled: Bool = true,
         speechProvider: SpeechProviderKind = .localWhisperKit,
@@ -170,6 +166,7 @@ struct AppSettings: Codable {
         azureFoundryAPIVersion: String = Self.defaultAzureFoundryAPIVersion
     ) {
         self.hotkeyMode = hotkeyMode
+        self.hotkeys = Self.normalizedHotkeys(hotkeys)
         self.hasSeenOnboarding = hasSeenOnboarding
         self.secureLocalModeEnabled = secureLocalModeEnabled
         self.speechProvider = speechProvider
@@ -187,6 +184,7 @@ struct AppSettings: Codable {
 
     enum CodingKeys: String, CodingKey {
         case hotkeyMode
+        case hotkeys
         case hasSeenOnboarding
         case secureLocalModeEnabled
         case speechProvider
@@ -205,6 +203,9 @@ struct AppSettings: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hotkeyMode = try container.decodeIfPresent(HotkeyMode.self, forKey: .hotkeyMode) ?? .hold
+        hotkeys = Self.normalizedHotkeys(
+            try container.decodeIfPresent([WorkflowType: HotkeyCombination].self, forKey: .hotkeys)
+        )
         hasSeenOnboarding = try container.decodeIfPresent(Bool.self, forKey: .hasSeenOnboarding) ?? false
         let storedLocalMode = try container.decodeIfPresent(Bool.self, forKey: .secureLocalModeEnabled)
         secureLocalModeEnabled = storedLocalMode ?? true
@@ -255,6 +256,16 @@ struct AppSettings: Codable {
         azureFoundryAPIVersion = storedAzureFoundryAPIVersion == Self.legacyAzureFoundryAPIVersion
             ? Self.defaultAzureFoundryAPIVersion
             : storedAzureFoundryAPIVersion
+    }
+
+    static func normalizedHotkeys(_ storedHotkeys: [WorkflowType: HotkeyCombination]?) -> [WorkflowType: HotkeyCombination] {
+        var hotkeys = HotkeyCombination.defaults
+        if let storedHotkeys {
+            for (type, combination) in storedHotkeys {
+                hotkeys[type] = combination
+            }
+        }
+        return hotkeys
     }
 }
 

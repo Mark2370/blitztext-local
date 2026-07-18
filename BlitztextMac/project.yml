@@ -77,5 +77,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.blitztext.mac.tests
+        GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Blitztext.app/Contents/MacOS/Blitztext
         BUNDLE_LOADER: $(TEST_HOST)
