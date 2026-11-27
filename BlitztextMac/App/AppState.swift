@@ -1,6 +1,9 @@
 import SwiftUI
 import Observation
 import AppKit
+import os
+
+private let pasteLog = Logger(subsystem: "app.blitztext.mac", category: "paste")
 
 enum PopoverPage: Equatable {
     case main
@@ -494,9 +497,15 @@ final class AppState {
         }
         NotificationCenter.default.post(name: .hideRecordingIndicator, object: nil)
 
+        // Text immer zuerst in die Zwischenablage, damit er bei jedem Abbruch
+        // weiter per Cmd+V eingefügt werden kann.
+        writeSensitiveTextToPasteboard(text)
+        pasteLog.notice("pasteAtCursor: \(text.count) Zeichen, Ziel: \(target?.bundleIdentifier ?? "keins", privacy: .public)")
+
         let trusted = AccessibilityPermissionService.isTrusted(promptIfNeeded: true)
         accessibilityPermissionGranted = trusted
         guard trusted else {
+            pasteLog.error("Abbruch: Bedienungshilfen nicht freigegeben")
             menuBarStatus = .error(activeWorkflow?.type)
             return
         }
@@ -746,10 +755,12 @@ final class AppState {
 
             target.application.activate(options: [.activateAllWindows])
         } else {
+            pasteLog.error("Abbruch: kein Einfüge-Ziel erfasst, Text liegt in der Zwischenablage")
             return
         }
 
         guard attemptsRemaining > 0 else {
+            pasteLog.error("Abbruch: Ziel-App wurde nicht aktiv, Text liegt in der Zwischenablage")
             return
         }
 
@@ -772,16 +783,37 @@ final class AppState {
         }
     }
 
+    /// Apps, deren Textfelder Schreibzugriffe über die Bedienungshilfen als
+    /// erfolgreich melden, den Text aber nicht übernehmen (Web-Eingabefelder,
+    /// Terminals). Hier wird direkt per Zwischenablage + Cmd+V eingefügt.
+    private static let clipboardPasteBundleIdentifiers: Set<String> = [
+        "com.microsoft.teams2",
+        "com.microsoft.teams",
+        "com.apple.Terminal",
+        "com.googlecode.iterm2"
+    ]
+
     private func insertTextAtTargetCursor(_ text: String, target: PasteTarget) {
+        if let bundleIdentifier = target.bundleIdentifier,
+           Self.clipboardPasteBundleIdentifiers.contains(bundleIdentifier) {
+            pasteLog.notice("Cmd+V direkt für \(bundleIdentifier, privacy: .public)")
+            writeSensitiveTextToPasteboard(text)
+            performPaste()
+            return
+        }
+
         if let textTarget = target.textTarget,
            AccessibilityTextInsertion.insert(text, into: textTarget) {
+            pasteLog.notice("Eingefügt über Bedienungshilfen (erfasstes Textfeld)")
             return
         }
 
         if AccessibilityTextInsertion.insertIntoCurrentFocus(text, expectedProcessIdentifier: target.processIdentifier) {
+            pasteLog.notice("Eingefügt über Bedienungshilfen (aktuelles Fokusfeld)")
             return
         }
 
+        pasteLog.notice("Fallback: Cmd+V")
         writeSensitiveTextToPasteboard(text)
         performPaste()
     }
