@@ -1097,6 +1097,8 @@ private struct HotkeySettingsRow: View {
     @State private var isRecording = false
     @State private var captureErrorText: String?
     @State private var keyMonitor: Any?
+    @State private var flagsMonitor: Any?
+    @State private var peakModifiers = HotkeyModifiers()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -1110,7 +1112,7 @@ private struct HotkeySettingsRow: View {
 
                 Spacer(minLength: 4)
 
-                Button(isRecording ? "Taste drücken" : "Aufnehmen") {
+                Button(isRecording ? "Tasten drücken" : "Aufnehmen") {
                     isRecording ? stopCapture() : startCapture()
                 }
                 .font(.system(size: 10.5, weight: .medium))
@@ -1154,19 +1156,52 @@ private struct HotkeySettingsRow: View {
         isRecording = true
         appState.hotkeyService.isCapturingShortcut = true
 
+        peakModifiers = HotkeyModifiers()
+
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             handleKeyEvent(event)
             return nil
+        }
+
+        // Reine Modifier-Kombinationen: größte gleichzeitig gedrückte Kombination
+        // merken und beim Loslassen aller Modifier übernehmen.
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            handleFlagsEvent(event)
+            return event
         }
     }
 
     private func stopCapture() {
         isRecording = false
         appState.hotkeyService.isCapturingShortcut = false
+        peakModifiers = HotkeyModifiers()
 
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
+        }
+        if let flagsMonitor {
+            NSEvent.removeMonitor(flagsMonitor)
+            self.flagsMonitor = nil
+        }
+    }
+
+    private func handleFlagsEvent(_ event: NSEvent) {
+        let current = HotkeyModifiers(eventFlags: event.modifierFlags)
+
+        if current.isEmpty {
+            let captured = peakModifiers
+            peakModifiers = HotkeyModifiers()
+            guard !captured.isEmpty else { return }
+
+            // Ein einzelner Modifier würde bei jeder normalen Eingabe auslösen.
+            guard captured.labelParts.count >= 2 else {
+                captureErrorText = "Bitte mindestens zwei Modifier-Tasten gleichzeitig drücken oder eine Funktionstaste (F1–F20)."
+                return
+            }
+            applyCombination(HotkeyCombination(keyCode: nil, modifiers: captured))
+        } else if current.labelParts.count >= peakModifiers.labelParts.count {
+            peakModifiers = current
         }
     }
 
@@ -1178,7 +1213,7 @@ private struct HotkeySettingsRow: View {
         }
 
         guard let combination = HotkeyCombination.fromKeyEvent(event) else {
-            captureErrorText = "Bitte eine Funktionstaste von F1 bis F20 drücken."
+            captureErrorText = "Bitte eine Funktionstaste (F1–F20) oder mindestens zwei Modifier-Tasten drücken."
             return
         }
 
