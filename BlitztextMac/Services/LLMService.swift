@@ -257,14 +257,14 @@ private struct AzureFoundryClaudeTextGenerationService: TextGenerating {
         let maxTokens: Int
         let system: String
         let messages: [Message]
-        let temperature: Double
 
+        // Kein temperature-Feld: Claude Sonnet 5.5 lehnt nicht-default
+        // Sampling-Parameter (temperature/top_p/top_k) mit HTTP 400 ab.
         enum CodingKeys: String, CodingKey {
             case model
             case maxTokens = "max_tokens"
             case system
             case messages
-            case temperature
         }
     }
 
@@ -361,8 +361,7 @@ private struct AzureFoundryClaudeTextGenerationService: TextGenerating {
             system: request.systemPrompt,
             messages: [
                 .init(role: "user", content: request.inputText),
-            ],
-            temperature: request.temperature
+            ]
         )
 
         var urlRequest = URLRequest(url: messagesURL())

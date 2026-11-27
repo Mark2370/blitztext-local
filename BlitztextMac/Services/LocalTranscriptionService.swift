@@ -290,8 +290,14 @@ actor LocalTranscriptionService {
             throw LocalTranscriptionError.modelMissing(url)
         }
 
+        try FileManager.default.createDirectory(
+            at: AppSupportPaths.whisperKitTokenizerDirectoryURL,
+            withIntermediateDirectories: true
+        )
+
         let loaded = try await WhisperKit(
             modelFolder: url.path,
+            tokenizerFolder: AppSupportPaths.whisperKitTokenizerDirectoryURL,
             verbose: false,
             prewarm: true,
             load: true,

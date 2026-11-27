@@ -21,6 +21,12 @@ enum AppSupportPaths {
         localModelsDirectoryURL.appendingPathComponent("whisperkit", isDirectory: true)
     }
 
+    /// Zielordner für den Tokenizer-Download. Ohne Angabe nutzt WhisperKit
+    /// ~/Documents/huggingface und löst damit den Dokumente-Zugriffsdialog aus.
+    static var whisperKitTokenizerDirectoryURL: URL {
+        localModelsDirectoryURL.appendingPathComponent("tokenizers", isDirectory: true)
+    }
+
     static var defaultWhisperKitModelURL: URL {
         whisperKitModelsDirectoryURL.appendingPathComponent(
             "openai_whisper-large-v3-v20240930_626MB",
